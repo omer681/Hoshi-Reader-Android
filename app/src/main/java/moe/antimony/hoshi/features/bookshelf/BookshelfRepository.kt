@@ -369,7 +369,8 @@ internal class AndroidBookshelfRepository @Inject constructor(
     override suspend fun updateViewSettings(transform: (BookshelfSettings) -> BookshelfSettings) =
         settingsRepository.update(transform)
 
-    override suspend fun rebuildLookupQuery() {
+    // Opening the dictionaries reads the frequency dictionaries into memory, so it stays off the main thread.
+    override suspend fun rebuildLookupQuery() = withContext(ioDispatcher) {
         dictionaryRepository.rebuildLookupQuery()
     }
 
