@@ -62,6 +62,7 @@ Release notes before v1.3.0 are in [CHANGELOG_ARCHIVE.md](CHANGELOG_ARCHIVE.md).
 - Open **Add Source** at the top of Word audio to enter a name and URL, with a message if the URL is already in use.
 - The custom pronunciation list keeps a labeled **Add replacement** button after you add your first entry.
 - Outlined buttons in Settings and the book completion date dialog change shape when pressed.
+- With E-ink optimization on, turning a page shows the new page before the page counter updates instead of after it, so the page appears sooner.
 
 ### Fixed
 
