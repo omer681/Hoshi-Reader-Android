@@ -567,6 +567,7 @@ internal fun DictionarySearchView(
             is ReaderLookupPopupBridgeMessage.ContentReady -> {
                 if (message.popupId == DictionarySearchRootPopupId) session.markRootContentReady(origin)
             }
+            is ReaderLookupPopupBridgeMessage.PopupRevealed -> Unit
             is ReaderLookupPopupBridgeMessage.PopupScrolled -> {
                 if (message.popupId == DictionarySearchRootPopupId) {
                     if (uiState.popups.isNotEmpty()) {
