@@ -25,6 +25,16 @@ internal sealed interface ReaderSelectionCommand {
             "if(!window.hoshiParagraph?.enabled){window.hoshiSelection?.prepareText?.($x, $y, $maxLength, $token);}"
     }
 
+    /** Selects the sentence ([level] 2) or the paragraph (3) around a point, as a native selection. */
+    data class SelectAround(
+        val x: Float,
+        val y: Float,
+        val level: Int,
+    ) : ReaderSelectionCommand {
+        override val source: String =
+            "window.hoshiSelection.selectAround($x, $y, $level)"
+    }
+
     data class HighlightSelection(
         val count: Int,
     ) : ReaderSelectionCommand {

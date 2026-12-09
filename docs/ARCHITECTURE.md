@@ -559,6 +559,14 @@ and copying an asset snapshot creates independent template caches.
   turn request until the turned page's frame is drawn (at once for a result that
   turns nothing, 500 ms at most): an e-ink panel finishes one update before it
   starts the next, so chrome redrawn first would hold the page back.
+- `ReaderMultiTapTracker` counts quick taps on one spot. The first tap is an
+  ordinary tap and is never delayed. When it looked up a word, the second calls
+  `hoshiSelection.selectAround` for the sentence and the third for the paragraph.
+  Those two touches end cancelled for the WebView, since a finished tap clears
+  the page's selection, and the reader takes them although a selection is active;
+  a touch that does not end as a tap reaches the WebView whole. The lookup
+  popup and its word are left as they are. The script-made selection gets its
+  menu from the same synthetic long press as an invalid handle menu.
 - Native selections can span sections in the same WebView. Lookup offsets
   belong to the selected node's chapter. A cross-chapter highlight produces
   one chapter-local record per selected chapter in a single repository write.

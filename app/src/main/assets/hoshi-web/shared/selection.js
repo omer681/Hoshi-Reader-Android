@@ -564,6 +564,76 @@ window.hoshiSelection = {
         return this.getSentenceContext(startNode, startOffset).sentence;
     },
 
+    // The DOM position `delta` UTF-16 units of body text away from a position, inside the paragraph that
+    // holds it. Furigana is skipped, as in getSentenceContext.
+    textPosition(node, offset, delta) {
+        const walker = this.createWalker(this.findParagraph(node) || document.body);
+        walker.currentNode = node;
+        let position = offset + delta;
+        while (position < 0) {
+            const previous = walker.previousNode();
+            if (!previous) return { node, offset: 0 };
+            node = previous;
+            position += node.textContent.length;
+        }
+        while (position > node.textContent.length) {
+            const next = walker.nextNode();
+            if (!next) return { node, offset: node.textContent.length };
+            position -= node.textContent.length;
+            node = next;
+        }
+        return { node, offset: position };
+    },
+
+    // Where the sentence around a position starts and ends: the sentence getSentenceContext reports.
+    sentenceBounds(node, offset) {
+        const { sentence, sentenceOffset } = this.getSentenceContext(node, offset);
+        if (!sentence) return null;
+        return {
+            start: this.textPosition(node, offset, -sentenceOffset),
+            end: this.textPosition(node, offset, sentence.length - sentenceOffset),
+        };
+    },
+
+    // Where the text of the block around a node starts and ends, without the blanks around it. Null
+    // when no block smaller than the chapter holds the node.
+    paragraphBounds(node) {
+        const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+        const block = element?.closest('p, li, dd, dt, blockquote, h1, h2, h3, h4, h5, h6, td, th, div');
+        const chapter = this.chapterForNode(node);
+        if (!block || block === document.body || block === chapter || (chapter && block.contains?.(chapter))) {
+            return null;
+        }
+        const walker = this.createWalker(block);
+        let first = null;
+        let last = null;
+        for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+            if (!text.textContent.trim()) continue;
+            first ??= text;
+            last = text;
+        }
+        if (!first) return null;
+        return {
+            start: { node: first, offset: first.textContent.length - first.textContent.trimStart().length },
+            end: { node: last, offset: last.textContent.trimEnd().length },
+        };
+    },
+
+    // The reader calls this for a second and a third quick tap on the same spot: the second selects
+    // the sentence there and the third the paragraph, as a native selection with its usual menu.
+    // The word the first tap looked up and its popup are left as they are. Returns null when the
+    // point is not on text, and the tap is then an ordinary one.
+    selectAround(x, y, level) {
+        const target = this.tapTarget(x, y);
+        if (target.kind !== 'text') return null;
+        const { node, offset } = target.hit;
+        const bounds = (level >= 3 && this.paragraphBounds(node)) || this.sentenceBounds(node, offset);
+        if (!bounds) return null;
+        window.getSelection().setBaseAndExtent(bounds.start.node, bounds.start.offset, bounds.end.node, bounds.end.offset);
+        this.requestNativeSelectionMenu();
+        return 'text';
+    },
+
     // What a tap at a point lands on: 'outside' the text area, a 'link', an 'image', hidden
     // 'furigana', 'none' of these, or 'text' with the position a selection would start at.
     tapTarget(x, y, rectX = x, rectY = y) {
@@ -961,17 +1031,34 @@ window.hoshiSelection = {
         const selection = window.getSelection();
         if (!selection || selection.isCollapsed || !selection.rangeCount || !selection.toString()) return;
         const range = selection.getRangeAt(0);
-        const selectedCaretAt = (x, y) => {
-            const caret = document.caretRangeFromPoint(x, y);
-            return caret && !caret.startContainer.parentElement?.closest('rt, rp') &&
-                range.comparePoint(caret.startContainer, caret.startOffset) === 0;
-        };
         const viewport = this.contentViewport();
         if (event.clientX >= viewport.left && event.clientX < viewport.right &&
             event.clientY >= viewport.top && event.clientY < viewport.bottom &&
-            selectedCaretAt(event.clientX, event.clientY)) return;
+            this.selectedCaretAt(range, event.clientX, event.clientY)) return;
         // Chromium can use a previous column's caret coordinates after a handle
         // drag. Recover only at a visible point verified to belong to this range.
+        if (this.queueNativeMenuRecovery(selection)) event.preventDefault();
+    },
+
+    selectedCaretAt(range, x, y) {
+        const caret = document.caretRangeFromPoint(x, y);
+        return caret && !caret.startContainer.parentElement?.closest('rt, rp') &&
+            range.comparePoint(caret.startContainer, caret.startOffset) === 0;
+    },
+
+    // Asks Android to open the menu of a selection made by script, for which WebView shows none.
+    requestNativeSelectionMenu() {
+        const selection = window.getSelection();
+        if (this.options.bridge !== 'android-reader' || !window.HoshiNativeSelection?.recoverMenu ||
+            !selection || selection.isCollapsed || !selection.rangeCount) return;
+        this.queueNativeMenuRecovery(selection);
+    },
+
+    // Has Android long-press a visible point inside the selection, which keeps the selection and
+    // opens its menu. False when no such point is on screen.
+    queueNativeMenuRecovery(selection) {
+        const range = selection.getRangeAt(0);
+        const viewport = this.contentViewport();
         const endpoints = [true, false].map(start => {
             const caret = range.cloneRange();
             caret.collapse(start);
@@ -992,16 +1079,16 @@ window.hoshiSelection = {
             // handle. Pressing it re-enters handle dragging and keeps the menu
             // hidden. Prefer the selected fragment furthest from both carets.
             const distance = Math.min(...endpoints.map(p => (x - p.x) ** 2 + (y - p.y) ** 2));
-            if (distance <= clearance || !selectedCaretAt(x, y)) continue;
+            if (distance <= clearance || !this.selectedCaretAt(range, x, y)) continue;
             point = { x, y, viewportWidth: innerWidth };
             clearance = distance;
         }
-        if (!point) return;
+        if (!point) return false;
         const id = ++this.nativeMenuRecoverySequence;
         this.nativeMenuRecovery = { id, point,
             endpoints: [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset] };
-        event.preventDefault();
-        bridge.recoverMenu(id, this.options.nativeSelectionToken);
+        window.HoshiNativeSelection.recoverMenu(id, this.options.nativeSelectionToken);
+        return true;
     },
 
     takeNativeMenuRecovery(id, anchorRequest) {

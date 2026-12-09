@@ -17,6 +17,7 @@ Release notes before v1.3.0 are in [CHANGELOG_ARCHIVE.md](CHANGELOG_ARCHIVE.md).
 - Remove EPUBs from your device and Hoshi Drive when marking books as read or editing a completion date, while keeping covers and reading history.
 - Delete local copies of several books at once when their EPUBs are available on Hoshi Drive.
 - Boost or reduce playback volume for individual audiobooks. ([#181](https://github.com/HuangAntimony/Hoshi-Reader-Android/issues/181))
+- Double-tap a word in the reader to select its sentence, or triple-tap to select its paragraph.
 
 ### Changed
 

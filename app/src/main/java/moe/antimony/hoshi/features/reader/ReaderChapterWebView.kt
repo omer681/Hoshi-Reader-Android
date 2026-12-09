@@ -354,7 +354,7 @@ internal fun ChapterWebView(
             if (!webView.acceptsReaderUpdates) return@AndroidView
             webView.ttsEnabled = ttsEnabled
             webView.updateNativePopupTheme(nativePopupDark, nativePopupEInk, nativePopupSurfaces.overlay.toArgb(), nativePopupSurfaces.outline.toArgb())
-            fun selectAt(x: Float, y: Float, onBlankTap: () -> Unit) {
+            fun selectWordAt(x: Float, y: Float, onBlankTap: () -> Unit) {
                 val density = webView.resources.displayMetrics.density
                 webView.evaluateJavascript(
                     ReaderSelectionCommand.SelectText(
@@ -367,6 +367,8 @@ internal fun ChapterWebView(
                     if (selectionResult.selectedNothing || selectionResult.isImageTap || selectionResult.isLinkTap || selectionResult.isTextTap) {
                         // The tap selected no text after all, so a lookup prepared for it is not wanted.
                         currentOnLookupTouchAbandoned.value()
+                        // Only a tap that looked up a word starts a double tap: quick taps elsewhere stay ordinary taps.
+                        webView.multiTap.endSeries()
                     }
                     when {
                         selectionResult.isImageTap || selectionResult.isLinkTap -> Unit
@@ -375,8 +377,27 @@ internal fun ChapterWebView(
                     }
                 }
             }
+            // A second quick tap on the same spot selects the sentence there and a third the paragraph.
+            // The first tap's popup stays open, so playback it paused stays paused.
+            fun selectAt(x: Float, y: Float, onBlankTap: () -> Unit) {
+                val level = webView.multiTap.onTap(x, y, SystemClock.uptimeMillis())
+                if (level == 1) return selectWordAt(x, y, onBlankTap)
+                val density = webView.resources.displayMetrics.density
+                webView.evaluateJavascript(
+                    ReaderSelectionCommand.SelectAround(
+                        x = androidPixelsToCssPixels(x, density),
+                        y = androidPixelsToCssPixels(y, density),
+                        level = level,
+                    ).source,
+                ) { result ->
+                    // The point is not on text, so this is an ordinary tap after all.
+                    if (ReaderSelectionResult.fromWebViewResult(result).selectedNothing) selectWordAt(x, y, onBlankTap)
+                }
+            }
             // The lookup starts while the finger is still down; the popup is shown once the tap is confirmed.
             fun prepareAt(x: Float, y: Float) {
+                // The tap that continues a double or triple tap looks nothing up.
+                if (webView.multiTap.continuing) return
                 val token = currentOnLookupTouchDown.value() ?: return
                 val density = webView.resources.displayMetrics.density
                 webView.evaluateJavascript(
@@ -390,15 +411,17 @@ internal fun ChapterWebView(
                 )
             }
             fun shouldIgnoreReaderGestureEvent(event: MotionEvent): Boolean {
-                if (currentIsWebViewRestoring.value || webView.isNativeSelectionActive()) {
-                    return true
-                }
                 val density = webView.resources.displayMetrics.density
-                return readerLookupPopupTouchBlocksReaderGesture(
+                val blocked = currentIsWebViewRestoring.value || readerLookupPopupTouchBlocksReaderGesture(
                     popups = currentReaderPopupFrames.value,
                     x = androidPixelsToCssPixels(event.x, density).toDouble(),
                     y = androidPixelsToCssPixels(event.y, density).toDouble(),
                 )
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    webView.multiTap.onDown(event.x, event.y, event.downTime, eligible = !blocked)
+                }
+                // The touch that continues a double or triple tap counts although the taps before it selected text.
+                return blocked || webView.isNativeSelectionActive() && !webView.multiTap.continues(event.downTime)
             }
             when (readerSettings.viewMode) {
                 ReaderViewMode.Continuous -> {
@@ -743,6 +766,11 @@ internal class HoshiReaderWebView(context: Context) : HoshiWebView(context) {
             if (ttsEnabled) onTtsReplacementSelected(selection)
         }
     }
+    /** Counts the quick taps that select a sentence or a paragraph. */
+    val multiTap = ReaderMultiTapTracker(
+        slop = MULTI_TAP_SLOP_DP * resources.displayMetrics.density,
+        timeoutMillis = ViewConfiguration.getDoubleTapTimeout().toLong(),
+    )
     private var readerTouchListener: View.OnTouchListener? = null
     private var readerTouchListenerKey: Any? = null
     fun bindReaderTouchListener(key: Any, create: () -> View.OnTouchListener) {
@@ -953,6 +981,13 @@ internal class HoshiReaderWebView(context: Context) : HoshiWebView(context) {
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         cancelSelectionMenuRecoveryTouch()
+        // The second and third tap of a double or triple tap end cancelled for the page: a finished
+        // tap clears the page's selection, and these taps make one. The reader's listener has seen
+        // the lift before this.
+        if (event.actionMasked == MotionEvent.ACTION_UP && multiTap.selects(event.downTime)) {
+            val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+            try { return super.onTouchEvent(cancel) } finally { cancel.recycle() }
+        }
         return super.onTouchEvent(event)
     }
 
@@ -1550,6 +1585,7 @@ internal class ContinuousScrollTouchListener(
     }
 }
 
+private const val MULTI_TAP_SLOP_DP = 32f
 private const val CONTINUOUS_READER_TAP_SLOP = 12f
 private const val CONTINUOUS_READER_MAX_TAP_DURATION_MS = 500L
 

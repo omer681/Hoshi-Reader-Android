@@ -793,6 +793,81 @@ test('a touch is prepared without selecting, and reports what the tap then selec
     assert.equal(prepared.length, 2, 'only the reader prepares lookups');
 });
 
+function multiTapScene() {
+    const scene = loadSelection('');
+    const { document, selection, window } = scene;
+    const paragraph = scene.textNode.parentElement;
+    const texts = ['\u3000「明日は', '店', 'に戻ります。朝に', '来てください」\n']
+        .map(textContent => ({ nodeType: 3, textContent, parentElement: paragraph }));
+    document.body = {};
+    document.pointElement = hitElement([]);
+    document.createTreeWalker = () => treeWalker(texts);
+    selection.configure({ language: 'ja', bridge: 'android-reader' });
+    // The tapped character is 戻.
+    selection.getCharacterAtPoint = () => ({ node: texts[2], offset: 1 });
+    const selected = [];
+    window.getSelection = () => ({
+        isCollapsed: true,
+        rangeCount: 0,
+        setBaseAndExtent(...ends) { selected.push(ends); },
+    });
+    return { ...scene, texts, selected };
+}
+
+test('a second tap selects the sentence at the point and a third its paragraph, across text nodes', () => {
+    const { selection, texts, selected } = multiTapScene();
+    const lookup = { startNode: texts[2], startOffset: 1 };
+    selection.selection = lookup;
+    selection.clearSelection = () => assert.fail('the looked-up word and its popup stay');
+
+    assert.equal(selection.selectAround(1, 1, 2), 'text');
+    // The sentence is the one a lookup mines: without the indent and the quote left open before it.
+    assert.deepEqual(selected[0], [texts[0], 2, texts[2], 6]);
+
+    assert.equal(selection.selectAround(1, 1, 3), 'text');
+    assert.deepEqual(selected[1], [texts[0], 1, texts[3], 7]);
+    assert.equal(selection.selection, lookup);
+});
+
+test('a second tap away from text selects nothing, and a paragraph that is the whole chapter falls back to the sentence', () => {
+    const { document, selection, texts, selected } = multiTapScene();
+    document.body = texts[0].parentElement;
+    assert.equal(selection.selectAround(1, 1, 3), 'text');
+    assert.deepEqual(selected[0], [texts[0], 2, texts[2], 6]);
+
+    selection.getCharacterAtPoint = () => null;
+    assert.equal(selection.selectAround(1, 1, 2), null);
+    assert.equal(selected.length, 1);
+});
+
+test('a selection made by script asks Android for its menu at a visible point inside it', () => {
+    const { selection, window, document } = loadSelection('読書');
+    const calls = [];
+    const textNode = { nodeType: 3 };
+    const range = {
+        getClientRects: () => [{ left: 20, top: 40, right: 40, bottom: 80 }],
+        cloneRange: () => ({
+            collapse(start) { this.start = start; },
+            getBoundingClientRect() { return { left: 20, right: 40, top: this.start ? 40 : 80, bottom: this.start ? 40 : 80 }; },
+        }),
+        comparePoint: node => node === textNode ? 0 : 1,
+    };
+    window.getSelection = () => ({ isCollapsed: false, rangeCount: 1, getRangeAt: () => range,
+        anchorNode: textNode, anchorOffset: 0, focusNode: textNode, focusOffset: 2 });
+    document.caretRangeFromPoint = () => ({ startContainer: textNode, startOffset: 0 });
+    window.HoshiNativeSelection = { recoverMenu: (id, token) => calls.push([id, token]) };
+
+    selection.requestNativeSelectionMenu();
+    assert.equal(calls.length, 0, 'only the Android reader has a menu to ask for');
+
+    selection.configure({ bridge: 'android-reader', nativeSelectionToken: 'chapter' });
+    selection.requestNativeSelectionMenu();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][1], 'chapter');
+    assert.deepEqual(JSON.parse(JSON.stringify(selection.takeNativeMenuRecovery(calls[0][0], 3))),
+        { x: 30, y: 60, viewportWidth: 400 });
+});
+
 test('reader selections carry the highlight rectangles for every match length', () => {
     const { selection, window } = readerSelectionScene('猫𠮟る');
     selection.clearSelection = () => {};

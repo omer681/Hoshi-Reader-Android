@@ -26,6 +26,13 @@ class ReaderSelectionCommandTest {
     }
 
     @Test
+    fun selectAroundCommandNamesThePointAndTheTapCount() {
+        val command = ReaderSelectionCommand.SelectAround(x = 12.5f, y = 24.25f, level = 3)
+
+        assertEquals("window.hoshiSelection.selectAround(12.5, 24.25, 3)", command.source)
+    }
+
+    @Test
     fun highlightCommandBuildsIosSelectionHighlightInvocation() {
         val command = ReaderSelectionCommand.HighlightSelection(count = 4)
 
